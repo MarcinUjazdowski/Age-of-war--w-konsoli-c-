@@ -1,0 +1,258 @@
+#include <iostream>
+#include <vector>
+#include <memory>
+#include <string>
+#include <cmath>
+#include <cstdlib>
+#include <ctime>
+
+using namespace std;
+
+// =====================
+// KLASA BAZOWA
+// =====================
+class Jednostka {
+protected:
+    int hp, dmg, range, speed, position;
+    bool alive, enemy;
+    string symbol;
+
+public:
+    Jednostka(int startPos, bool isEnemy)
+        : position(startPos), enemy(isEnemy), alive(true) {}
+
+    virtual ~Jednostka() {}
+    virtual string getSymbol() const = 0;
+
+    void takeDamage(int amount) {
+        hp -= amount;
+        if (hp <= 0) alive = false;
+    }
+
+    bool isAlive() const { return alive; }
+    int getPosition() const { return position; }
+    bool isEnemy() const { return enemy; }
+    int getDamage() const { return dmg; }
+    int getRange() const { return range; }
+    int getSpeed() const { return speed; }
+    void move(int newPos) { position = newPos; }
+};
+
+// =====================
+// KLASA BAZY
+// =====================
+class Baza {
+private:
+    int hp, position;
+    bool enemy;
+    string symbol;
+
+public:
+    Baza(int pos, bool isEnemy) : position(pos), enemy(isEnemy), hp(250) {
+        symbol = enemy ? "🏰" : "🏯";
+    }
+
+    bool isAlive() const { return hp > 0; }
+    int getPosition() const { return position; }
+    string getSymbol() const { return symbol; }
+    void takeDamage(int amount) { hp -= amount; if (hp < 0) hp = 0; }
+    int getHP() const { return hp; }
+};
+
+// =====================
+// JEDNOSTKI
+// =====================
+class Wojownik : public Jednostka {
+public:
+    Wojownik(int pos, bool enemy) : Jednostka(pos, enemy) {
+        hp = 120; dmg = 50; range = 1; speed = 1; symbol = "⚔️";
+    }
+    string getSymbol() const override { return symbol; }
+};
+
+class Lucznik : public Jednostka {
+public:
+    Lucznik(int pos, bool enemy) : Jednostka(pos, enemy) {
+        hp = 60; dmg = 100; range = 2; speed = 1; symbol = "🏹";
+    }
+    string getSymbol() const override { return symbol; }
+};
+
+// =====================
+// WYŚWIETLANIE PLANSZY Z INFO
+// =====================
+void drawBattlefield(int size, const Baza& bazaGracza, const Baza& bazaWroga, const vector<shared_ptr<Jednostka>>& jednostki) {
+    cout << "\nPlansza: \n";
+    for (int i = 0; i < size; ++i) {
+        bool occupied = false;
+        for (auto& j : jednostki) {
+            if (j->getPosition() == i && j->isAlive()) {
+                cout << j->getSymbol() << " ";
+                occupied = true;
+                break;
+            }
+        }
+
+        if (!occupied) {
+            if (i == bazaGracza.getPosition()) cout << "[32m" << bazaGracza.getSymbol() << "[0m ";
+            else if (i == bazaWroga.getPosition()) cout << "[31m" << bazaWroga.getSymbol() << "[0m ";
+            else cout << ". ";
+        }
+    }
+    cout << endl;
+
+    // Status baz
+    cout << "[32mBaza gracza:[0m " << bazaGracza.getHP() << " HP | "
+         << "[31mBaza wroga:[0m " << bazaWroga.getHP() << " HP\n";
+}
+
+// =====================
+// SPAWN JEDNOSTEK
+// =====================
+void spawnUnit(vector<shared_ptr<Jednostka>>& jednostki, const string& type, int position, bool enemy) {
+    if (type == "Wojownik") jednostki.push_back(make_shared<Wojownik>(position, enemy));
+    else if (type == "Lucznik") jednostki.push_back(make_shared<Lucznik>(position, enemy));
+}
+
+// =====================
+// RUCH I ATAK
+// =====================
+void unitsAct(vector<shared_ptr<Jednostka>>& jednostki, Baza& bazaGracza, Baza& bazaWroga, int battlefieldSize) {
+    for (auto& u : jednostki) {
+        if (!u->isAlive()) continue;
+
+        int direction = u->isEnemy() ? -1 : 1;
+        int nextPos = u->getPosition() + direction * u->getSpeed();
+
+        if (nextPos < 0) nextPos = 0;
+        if (nextPos >= battlefieldSize) nextPos = battlefieldSize - 1;
+
+        Baza& targetBase = u->isEnemy() ? bazaGracza : bazaWroga;
+        if ((direction == 1 && nextPos >= targetBase.getPosition()) ||
+            (direction == -1 && nextPos <= targetBase.getPosition())) {
+            nextPos = targetBase.getPosition() - direction;
+        }
+
+        bool blocked = false;
+        for (auto& other : jednostki) {
+            if (other.get() == u.get()) continue;
+            if (!other->isAlive()) continue;
+
+            if (other->getPosition() == nextPos && other->isEnemy() != u->isEnemy()) {
+                other->takeDamage(u->getDamage());
+                blocked = true;
+                break;
+            }
+            if (other->getPosition() == nextPos && other->isEnemy() == u->isEnemy()) {
+                blocked = true;
+                break;
+            }
+        }
+
+        if (!blocked) u->move(nextPos);
+
+        int distanceToBase = abs(targetBase.getPosition() - u->getPosition());
+        if (distanceToBase <= u->getRange()) {
+            targetBase.takeDamage(u->getDamage());
+        }
+    }
+}
+
+// =====================
+// WYBÓR JEDNOSTKI PRZEZ GRACZA
+// =====================
+void playerSpawn(vector<shared_ptr<Jednostka>>& jednostki) {
+    cout << "\nWybierz jednostkę do spawnnięcia na polu 1:\n";
+    cout << "1 - ⚔️ Wojownik  2 - 🏹 Łucznik  0 - pomiń turę\nTwój wybór: ";
+    int choice;
+    cin >> choice;
+
+    if (choice == 0) {
+        cout << "Pomijasz spawn tej tury.\n";
+        return;
+    }
+
+    if (choice != 1 && choice != 2) {
+        cout << "Nieprawidłowy wybór! Pomijasz spawn tej tury.\n";
+        return;
+    }
+
+    bool occupied = false;
+    for (auto& j : jednostki) {
+        if (j->isAlive() && j->getPosition() == 1) {
+            occupied = true;
+            break;
+        }
+    }
+
+    if (occupied) {
+        cout << "Pole 1 jest zajęte! Nie można spawnąć jednostki.\n";
+        return;
+    }
+
+    if (choice == 1) spawnUnit(jednostki, "Wojownik", 1, false);
+    else spawnUnit(jednostki, "Lucznik", 1, false);
+
+    cout << (choice == 1 ? "⚔️ Wojownik" : "🏹 Łucznik") << " został spawnnięty na polu 1!\n";
+}
+
+// =====================
+// MAIN GAME LOOP
+// =====================
+int main() {
+    const int battlefieldSize = 7;
+    Baza bazaGracza(0, false);
+    Baza bazaWroga(battlefieldSize - 1, true);
+
+    vector<shared_ptr<Jednostka>> jednostki;
+
+    srand(time(0));
+    int turnCounter = 0;
+
+    while (bazaGracza.isAlive() && bazaWroga.isAlive()) {
+        cout << "\n==============================\n";
+        cout << "         Tura " << turnCounter + 1 << "\n";
+        cout << "==============================\n";
+
+        drawBattlefield(battlefieldSize, bazaGracza, bazaWroga, jednostki);
+
+        playerSpawn(jednostki);
+
+        // Przeciwnik spawn co 4 turę
+        if (turnCounter % 4 == 3) {
+            int spawnPos = battlefieldSize - 2;
+            bool occupied = false;
+            for (auto& j : jednostki) {
+                if (j->isAlive() && j->getPosition() == spawnPos) {
+                    occupied = true;
+                    break;
+                }
+            }
+
+            if (!occupied) {
+                int enemyChoice = rand() % 2;
+                if (enemyChoice == 0) spawnUnit(jednostki, "Wojownik", spawnPos, true);
+                else spawnUnit(jednostki, "Lucznik", spawnPos, true);
+
+                cout << "\033[31mPrzeciwnik spawnął " 
+                     << (enemyChoice == 0 ? "⚔️ Wojownika" : "🏹 Łucznika")
+                     << " na polu " << spawnPos << "[0m\n";
+            } else {
+                cout << "\033[31mPrzeciwnik chciał spawnąć jednostkę, ale pole " << spawnPos << " jest zajęte![0m\n";
+            }
+        }
+
+        unitsAct(jednostki, bazaGracza, bazaWroga, battlefieldSize);
+
+        cout << "----------------------\n";
+        turnCounter++;
+    }
+
+    cout << "\n===== KONIEC GRY =====\n";
+    if (!bazaGracza.isAlive()) cout << "[31mBaza gracza została zniszczona! Przegrana![0m\n";
+    if (!bazaWroga.isAlive()) cout << "[32mBaza wroga została zniszczona! Wygrana![0m\n";
+
+    return 0;
+}
+
+
